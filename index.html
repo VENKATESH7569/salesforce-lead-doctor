@@ -1,0 +1,2038 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salesforce Lead Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.checks{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}
+.checks label{margin:0;font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Salesforce Lead Doctor</h1><p>Audit a Salesforce Leads CSV export offline: invalid and mistyped addresses, duplicates by email and phone, missing last name, company, owner, email and phone, converted leads in open statuses, opted-out and do-not-call leads, never-contacted New leads, stale open leads, and role, disposable and free-mail addresses.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the Salesforce Leads CSV</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a Salesforce Leads CSV here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-format">Output <span class="hint">(--format)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option><option value="csv">CSV</option></select></div>
+<div><label for="opt-stale-days">Stale days <span class="hint">(--stale-days)</span></label><input type="text" id="opt-stale-days" value="90"></div>
+<div><label for="opt-new-lead-days">New-lead days <span class="hint">(--new-lead-days)</span></label><input type="text" id="opt-new-lead-days" value="7"></div>
+<div><label for="opt-bulk-threshold">Bulk threshold <span class="hint">(--bulk-threshold)</span></label><input type="text" id="opt-bulk-threshold" value="10"></div>
+<div><label for="opt-as-of">As of <span class="hint">(--as-of)</span></label><input type="text" id="opt-as-of" placeholder="YYYY-MM-DD"></div>
+<div><label for="opt-max">Max examples <span class="hint">(--max-examples)</span></label><input type="number" id="opt-max" step="1" value="3"></div>
+</div>
+<div class="checks">
+<label><input type="checkbox" id="opt-verbose"> Verbose</label>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button><button class="alt" id="download-cleanup" type="button">Download cleanup list</button></div>
+<p class="hint">The CLI writes the cleanup list to a file with --cleanup-out and prints only the report, so the report above matches the CLI output. The cleanup list button downloads that same CSV for human review; nothing is sent anywhere, and converted leads are never included.</p>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/salesforce-lead-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of salesforce_lead_doctor.py. No DOM access
+// in this block.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function cpLen(s) { return Array.from(String(s)).length; }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  return aa.length === bb.length ? 0 : (aa.length < bb.length ? -1 : 1);
+}
+var NON_PRINTABLE_RE = /[\p{C}\p{Z}]/u;
+function hexPad(cp, w) { var h = cp.toString(16); while (h.length < w) h = "0" + h; return h; }
+function pyRepr(s) {
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (cp === 0x20 || !NON_PRINTABLE_RE.test(ch)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+// CSV parsing with CPython csv module semantics for a comma
+// delimiter. The CLI parses the whole file into records first,
+// so a parse error anywhere in the file is reported before the
+// empty-file and identity-column checks, and parse errors
+// surface in file order. A bare CR inside an unquoted field
+// and a field past the 131072 character limit are fatal, as
+// in CPython.
+function parseNextRecord(text, pos) {
+  if (pos >= text.length) return null;
+  var row = [], field = "", fieldCp = 0;
+  var state = 0, touched = false;
+  function append(ch) {
+    field += ch;
+    var code = ch.charCodeAt(0);
+    if (code < 0xDC00 || code > 0xDFFF) fieldCp++;
+    if (fieldCp > 131072)
+      throw UsageError("cannot parse input as CSV: field larger than " +
+                       "field limit (131072)");
+  }
+  function endField() { row.push(field); field = ""; fieldCp = 0; }
+  function finish(nextPos) {
+    if (!touched && row.length === 0 && field === "")
+      return { cells: [], nextPos: nextPos };
+    endField();
+    return { cells: row, nextPos: nextPos };
+  }
+  for (var i = pos; i < text.length; i++) {
+    var ch = text[i];
+    if (state === 2) {
+      if (ch === '"') state = 3; else append(ch);
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { append('"'); state = 2; continue; }
+      state = 1;
+    }
+    if (ch === ",") { endField(); state = 0; touched = true; continue; }
+    if (ch === "\r" || ch === "\n") {
+      if (ch === "\r") {
+        if (i + 1 < text.length && text[i + 1] !== "\n")
+          throw UsageError("cannot parse input as CSV: new-line character " +
+            "seen in unquoted field - do you need to open the file " +
+            "with newline=''?");
+        return finish(i + 1 < text.length ? i + 2 : i + 1);
+      }
+      return finish(i + 1);
+    }
+    if (state === 0 && ch === '"') { state = 2; touched = true; continue; }
+    append(ch); state = 1; touched = true;
+  }
+  return finish(text.length);
+}
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null || value === undefined) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "number" || typeof value === "bigint")
+    return String(value);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  // Maps keep Python dict insertion order even for numeric keys.
+  var keys = value instanceof Map ? Array.from(value.keys())
+                                  : Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    var v = value instanceof Map ? value.get(k) : value[k];
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(v, ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+// Unicode decimal digit blocks: [first code point, value of first].
+var ND_BLOCKS = [[48, 0], [1632, 0], [1776, 0], [1984, 0], [2406, 0], [2534, 0], [2662, 0], [2790, 0], [2918, 0], [3046, 0], [3174, 0], [3302, 0], [3430, 0], [3558, 0], [3664, 0], [3792, 0], [3872, 0], [4160, 0], [4240, 0], [6112, 0], [6160, 0], [6470, 0], [6608, 0], [6784, 0], [6800, 0], [6992, 0], [7088, 0], [7232, 0], [7248, 0], [42528, 0], [43216, 0], [43264, 0], [43472, 0], [43504, 0], [43600, 0], [44016, 0], [65296, 0], [66720, 0], [68912, 0], [69734, 0], [69872, 0], [69942, 0], [70096, 0], [70384, 0], [70736, 0], [70864, 0], [71248, 0], [71360, 0], [71472, 0], [71904, 0], [72016, 0], [72784, 0], [73040, 0], [73120, 0], [73552, 0], [92768, 0], [92864, 0], [93008, 0], [120782, 0], [120792, 0], [120802, 0], [120812, 0], [120822, 0], [123200, 0], [123632, 0], [124144, 0], [125264, 0], [130032, 0]];
+function digitValue(ch) {
+  var cp = ch.codePointAt(0);
+  for (var i = 0; i < ND_BLOCKS.length; i++) {
+    if (cp >= ND_BLOCKS[i][0] && cp < ND_BLOCKS[i][0] + 10) return cp - ND_BLOCKS[i][0];
+  }
+  return null;
+}
+function UsageError(message) { var e = new Error(message); e.isUsageError = true; return e; }
+// Python format(value, ".Nf"): round half even on the exact binary
+// double, unlike Number.prototype.toFixed.
+function formatFixedPy(value, decimals) {
+  var sign = "";
+  var v = value;
+  if (v < 0 || Object.is(v, -0)) { sign = "-"; v = -v; }
+  var scale = 10n ** BigInt(decimals);
+  var scaled;
+  if (v === 0) {
+    scaled = 0n;
+  } else {
+    var buf = new DataView(new ArrayBuffer(8));
+    buf.setFloat64(0, v);
+    var bits = buf.getBigUint64(0);
+    var expBits = Number((bits >> 52n) & 0x7ffn);
+    var frac = bits & ((1n << 52n) - 1n);
+    var mant, exp;
+    if (expBits === 0) { mant = frac; exp = -1074; }
+    else { mant = frac + (1n << 52n); exp = expBits - 1075; }
+    var num = mant * scale, den = 1n;
+    if (exp >= 0) num = num << BigInt(exp);
+    else den = den << BigInt(-exp);
+    var q = num / den, r = num % den;
+    if (r * 2n > den || (r * 2n === den && q % 2n === 1n)) q += 1n;
+    scaled = q;
+  }
+  var digits = scaled.toString();
+  if (decimals === 0) return sign + digits;
+  while (digits.length <= decimals) digits = "0" + digits;
+  return sign + digits.slice(0, digits.length - decimals) + "." +
+    digits.slice(digits.length - decimals);
+}
+
+var VERSION = "1.0.0";
+var FIELD_HEADERS = [
+  ["lead_id", ["id", "leadid", "lead id"]],
+  ["first_name", ["firstname", "first name"]],
+  ["last_name", ["lastname", "last name"]],
+  ["full_name", ["name", "fullname", "full name", "lead name"]],
+  ["company", ["company", "companyname", "company name",
+               "account", "accountname", "account name",
+               "organization", "organisation"]],
+  ["email", ["email", "emailaddress", "email address", "e mail"]],
+  ["phone", ["phone", "phonenumber", "phone number",
+             "telephone", "work phone"]],
+  ["mobile", ["mobilephone", "mobile phone", "mobile",
+              "mobilenumber", "mobile number", "cell",
+              "cellphone"]],
+  ["status", ["status", "leadstatus", "lead status"]],
+  ["lead_source", ["leadsource", "lead source", "source"]],
+  ["rating", ["rating", "leadrating", "lead rating"]],
+  ["industry", ["industry"]],
+  ["annual_revenue", ["annualrevenue", "annual revenue",
+                      "revenue"]],
+  ["employees", ["numberofemployees", "number of employees",
+                 "employees", "employee count", "headcount"]],
+  ["is_converted", ["isconverted", "is converted", "converted"]],
+  ["converted_date", ["converteddate", "converted date",
+                      "conversion date", "date converted"]],
+  ["created", ["createddate", "created date", "created",
+               "created at", "date created", "create date"]],
+  ["last_activity", ["lastactivitydate", "last activity date",
+                     "last activity", "lastactivity",
+                     "last contacted", "last contacted date"]],
+  ["last_modified", ["lastmodifieddate", "last modified date",
+                     "last modified", "lastmodified",
+                     "modified date", "updated date"]],
+  ["owner", ["ownerid", "owner id", "owner", "lead owner",
+             "owner name", "assigned to", "assigned"]],
+  ["title", ["title", "job title", "jobtitle"]],
+  ["website", ["website", "web site", "url", "company website",
+               "domain"]],
+  ["city", ["city"]],
+  ["state", ["state", "stateprovince", "state province",
+             "province"]],
+  ["country", ["country"]],
+  ["postal_code", ["postalcode", "postal code", "zip",
+                   "zipcode", "zip code", "postcode"]],
+  ["do_not_call", ["donotcall", "do not call", "dnc"]],
+  ["email_opt_out", ["hasoptedoutofemail",
+                     "has opted out of email",
+                     "email opt out", "opted out of email",
+                     "opted out", "emailoptout",
+                     "hasoptedout", "unsubscribed"]],
+  ["description", ["description", "notes", "comments"]]
+];
+var IDENTITY_FIELDS = ["lead_id", "email", "last_name", "company"];
+var DATE_FIELDS = ["created", "last_activity", "last_modified",
+                   "converted_date"];
+var BOOLEAN_FIELDS = ["is_converted", "do_not_call",
+                      "email_opt_out"];
+var FIELD_LABELS = {
+  created: "CreatedDate",
+  last_activity: "LastActivityDate",
+  last_modified: "LastModifiedDate",
+  converted_date: "ConvertedDate",
+  is_converted: "IsConverted",
+  do_not_call: "DoNotCall",
+  email_opt_out: "HasOptedOutOfEmail"
+};
+var DOMAIN_TYPOS = new Map(Object.entries({
+  "gmial.com": "gmail.com", "gamil.com": "gmail.com",
+  "gnail.com": "gmail.com", "gmal.com": "gmail.com",
+  "gmail.con": "gmail.com", "gmail.cm": "gmail.com",
+  "gmail.co": "gmail.com", "googlemail.con": "googlemail.com",
+  "hotmial.com": "hotmail.com", "hotmal.com": "hotmail.com",
+  "hotmail.con": "hotmail.com", "hotmai.com": "hotmail.com",
+  "yahooo.com": "yahoo.com", "yaho.com": "yahoo.com",
+  "yahoo.con": "yahoo.com", "yhaoo.com": "yahoo.com",
+  "outlok.com": "outlook.com", "outlook.con": "outlook.com",
+  "outllook.com": "outlook.com",
+  "icloud.con": "icloud.com", "icoud.com": "icloud.com",
+  "aol.con": "aol.com", "live.con": "live.com",
+  "msn.con": "msn.com", "protonmail.con": "protonmail.com",
+  "gmx.con": "gmx.com"
+}));
+var DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com", "guerrillamail.com", "guerrillamail.net",
+  "10minutemail.com", "tempmail.com", "temp-mail.org",
+  "throwaway.email", "yopmail.com", "sharklasers.com",
+  "getnada.com", "maildrop.cc", "fakeinbox.com",
+  "trashmail.com", "dispostable.com", "mintemail.com",
+  "mohmal.com", "emailondeck.com", "spamgourmet.com",
+  "mytemp.email", "burnermail.io"
+]);
+var FREE_MAIL_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk",
+  "ymail.com", "hotmail.com", "hotmail.co.uk", "outlook.com",
+  "live.com", "msn.com", "icloud.com", "me.com", "aol.com",
+  "protonmail.com", "proton.me", "gmx.com", "gmx.net",
+  "mail.com", "yandex.com", "zoho.com"
+]);
+var ROLE_LOCAL_PARTS = new Set([
+  "info", "sales", "support", "admin", "hello", "contact",
+  "office", "team", "help", "service", "services", "orders",
+  "billing", "marketing", "noreply", "no-reply", "postmaster",
+  "webmaster", "abuse", "enquiries", "inquiries", "careers",
+  "jobs", "press", "legal", "privacy", "security"
+]);
+var PLACEHOLDER_VALUES = new Set([
+  "test", "testing", "unknown", "n/a", "na", "none", "-",
+  "--", "asdf", "xxx", "tbd", "placeholder", "no name",
+  "not provided", "null", "undefined", "company",
+  "self", "individual", "person"
+]);
+var OPEN_STATUSES = new Set([
+  "new", "open", "working", "working contacted",
+  "contacted", "nurturing", "qualified",
+  "marketing qualified", "sales qualified", "in progress",
+  "attempted to contact", "connected", "follow up",
+  "pending", "uncontacted", "not contacted"
+]);
+var CLOSED_STATUSES = new Set([
+  "closed converted", "closed not converted", "closed",
+  "converted", "unqualified", "junk", "dead",
+  "disqualified", "not qualified", "lost", "duplicate",
+  "bad data", "no longer with company"
+]);
+var CONVERTED_STATUSES = new Set(["closed converted", "converted"]);
+var REJECTED_STATUSES = new Set([
+  "closed not converted", "unqualified", "junk", "dead",
+  "disqualified", "not qualified", "lost"
+]);
+var RATINGS = new Set(["hot", "warm", "cold"]);
+var TRUE_VALUES = new Set(["true", "yes", "y", "1", "checked", "t"]);
+var FALSE_VALUES = new Set(["false", "no", "n", "0", "unchecked", "f"]);
+var LEAD_ID_RE = /^00Q[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$/;
+var EMAIL_RE = /^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~.-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+var PHONE_CHARS_RE = new RegExp("^\\+?[0-9" + PY_WS_CLASS + "().-]+$");
+var US_ZIP_RE = /^\d{5}(-\d{4})?$/;
+var US_COUNTRIES = new Set(["us", "usa", "united states",
+  "united states of america", "u s", "u s a"]);
+
+function gv(row, field) {
+  var v = row[field];
+  return v === undefined || v === null ? "" : v;
+}
+function normalizeValue(raw) {
+  var text = pyStrip(raw || "").toLowerCase();
+  text = text.split("_").join(" ").split("-").join(" ");
+  return pyStrip(text.replace(
+    new RegExp("[" + PY_WS_CLASS + "]+", "g"), " "));
+}
+function normalizeHeader(raw) {
+  return pyStrip(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function parseBool(raw) {
+  var text = normalizeValue(raw);
+  if (!text) return null;
+  if (TRUE_VALUES.has(text)) return true;
+  if (FALSE_VALUES.has(text)) return false;
+  return null;
+}
+// Dates are {y, m, d, days}; days is a civil day count for diffs.
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = m > 2 ? m - 3 : m + 9;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function civilFromDays(days) {
+  var z = days + 719468;
+  var era = Math.floor(z / 146097);
+  var doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) +
+    Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) -
+                   Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var m = mp < 10 ? mp + 3 : mp - 9;
+  if (m <= 2) y += 1;
+  return { y: y, m: m, d: d, days: days };
+}
+function makeDate(y, m, d, hh, mm, ss) {
+  if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1) return null;
+  var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  var dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (d > dim[m - 1]) return null;
+  if (hh !== undefined && (hh > 23 || mm > 59 || ss > 59)) return null;
+  return { y: y, m: m, d: d, days: daysFromCivil(y, m, d) };
+}
+function isoDate(dt) {
+  var y = String(dt.y);
+  while (y.length < 4) y = "0" + y;
+  return y + "-" + (dt.m < 10 ? "0" : "") + dt.m + "-" +
+    (dt.d < 10 ? "0" : "") + dt.d;
+}
+var MONTH_ABBR = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+                   jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+var MONTH_FULL = { january: 1, february: 2, march: 3, april: 4, may: 5,
+                   june: 6, july: 7, august: 8, september: 9,
+                   october: 10, november: 11, december: 12 };
+// Python \d in a date pattern is any Unicode decimal digit; fold
+// each captured group to ASCII digits before reading it as a number.
+function ndNum(s) {
+  var out = "";
+  for (const ch of s) {
+    var v = digitValue(ch);
+    if (v !== null) out += String(v);
+  }
+  return parseInt(out, 10);
+}
+function foldDigits(s) {
+  var out = "";
+  for (const ch of s) {
+    var v = digitValue(ch);
+    out += v !== null ? String(v) : ch;
+  }
+  return out;
+}
+function parseDate(raw) {
+  var text = pyStrip(raw || "");
+  if (!text) return null;
+  if (/^\p{Nd}{13}$/u.test(text))
+    text = String(BigInt(foldDigits(text)) / 1000n);
+  if (/^\p{Nd}{10}(\.\p{Nd}+)?$/u.test(text)) {
+    var ts = parseFloat(foldDigits(text));
+    return civilFromDays(Math.floor(ts / 86400));
+  }
+  var cleaned = pyStrip(text.split("T").join(" ").split("Z").join(" "));
+  cleaned = cleaned.replace(
+    new RegExp("[" + PY_WS_CLASS + "]+", "g"), " ");
+  // Drop a trailing timezone offset, with or without a colon
+  // or a separating space, as in +0000 or +00:00. This also
+  // eats the -2026 in 18-Dec-2026, exactly as the CLI does.
+  cleaned = cleaned.replace(/ *[+-]\p{Nd}{2}:?\p{Nd}{2}$/u, "");
+  cleaned = cleaned.replace(/\.\p{Nd}+(?= |$)/gu, "");
+  var WS = "[" + PY_WS_CLASS + "]+";
+  // CPython strptime patterns: %Y is four Unicode decimal
+  // digits, but %m and the tens digit of %d, %H, %M and %S are
+  // ASCII ranges, so a fully Arabic-Indic date does not parse
+  // while an Arabic-Indic year does. %d also accepts a
+  // space-padded day.
+  var YR = "(\\p{Nd}{4})";
+  var MO = "(1[0-2]|0[1-9]|[1-9])";
+  var DY = "(3[01]|[12]\\p{Nd}|0[1-9]|[1-9]| [1-9])";
+  var HR = "(2[0-3]|[0-1]\\p{Nd}|\\p{Nd})";
+  var MS = "([0-5]\\p{Nd}|\\p{Nd})";
+  var I12 = "(1[0-2]|0[1-9]|[1-9])";
+  var ABBR = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)";
+  var FULL = "(january|february|march|april|may|june|july|" +
+             "august|september|october|november|december)";
+  var m, r;
+  // %Y-%m-%d %H:%M:%S
+  m = new RegExp("^" + YR + "-" + MO + "-" + DY + WS +
+                 HR + ":" + MS + ":" + MS + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[1]), ndNum(m[2]), ndNum(m[3]),
+                        ndNum(m[4]), ndNum(m[5]), ndNum(m[6]));
+           if (r) return r; }
+  // %Y-%m-%d %H:%M
+  m = new RegExp("^" + YR + "-" + MO + "-" + DY + WS +
+                 HR + ":" + MS + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[1]), ndNum(m[2]), ndNum(m[3]),
+                        ndNum(m[4]), ndNum(m[5]), 0);
+           if (r) return r; }
+  // %Y-%m-%d
+  m = new RegExp("^" + YR + "-" + MO + "-" + DY + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[1]), ndNum(m[2]), ndNum(m[3]));
+           if (r) return r; }
+  // %m/%d/%Y %I:%M %p
+  m = new RegExp("^" + MO + "/" + DY + "/" + YR + WS +
+                 I12 + ":" + MS + WS + "(am|pm)$", "iu").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), ndNum(m[1]), ndNum(m[2]),
+                        ndNum(m[4]) % 12, ndNum(m[5]), 0);
+           if (r) return r; }
+  // %m/%d/%Y %I:%M:%S %p
+  m = new RegExp("^" + MO + "/" + DY + "/" + YR + WS +
+                 I12 + ":" + MS + ":" + MS + WS + "(am|pm)$",
+                 "iu").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), ndNum(m[1]), ndNum(m[2]),
+                        ndNum(m[4]) % 12, ndNum(m[5]), ndNum(m[6]));
+           if (r) return r; }
+  // %m/%d/%Y %H:%M
+  m = new RegExp("^" + MO + "/" + DY + "/" + YR + WS +
+                 HR + ":" + MS + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), ndNum(m[1]), ndNum(m[2]),
+                        ndNum(m[4]), ndNum(m[5]), 0);
+           if (r) return r; }
+  // %m/%d/%Y
+  m = new RegExp("^" + MO + "/" + DY + "/" + YR + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), ndNum(m[1]), ndNum(m[2]));
+           if (r) return r; }
+  // %d/%m/%Y
+  m = new RegExp("^" + DY + "/" + MO + "/" + YR + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), ndNum(m[2]), ndNum(m[1]));
+           if (r) return r; }
+  // %b %d, %Y
+  m = new RegExp("^" + ABBR + WS + DY + "," + WS + YR + "$",
+                 "iu").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), MONTH_ABBR[m[1].toLowerCase()],
+                        ndNum(m[2]));
+           if (r) return r; }
+  // %B %d, %Y
+  m = new RegExp("^" + FULL + WS + DY + "," + WS + YR + "$",
+                 "iu").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), MONTH_FULL[m[1].toLowerCase()],
+                        ndNum(m[2]));
+           if (r) return r; }
+  // %Y/%m/%d
+  m = new RegExp("^" + YR + "/" + MO + "/" + DY + "$", "u").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[1]), ndNum(m[2]), ndNum(m[3]));
+           if (r) return r; }
+  // %d-%b-%Y (unreachable in practice: the timezone strip
+  // above eats the -YYYY, as it does in the CLI)
+  m = new RegExp("^" + DY + "-" + ABBR + "-" + YR + "$",
+                 "iu").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), MONTH_ABBR[m[2].toLowerCase()],
+                        ndNum(m[1]));
+           if (r) return r; }
+  // %d %b %Y
+  m = new RegExp("^" + DY + WS + ABBR + WS + YR + "$",
+                 "iu").exec(cleaned);
+  if (m) { r = makeDate(ndNum(m[3]), MONTH_ABBR[m[2].toLowerCase()],
+                        ndNum(m[1]));
+           if (r) return r; }
+  return null;
+}
+function createdClusterKey(raw) {
+  var text = pyStrip(raw || "");
+  var parsed = parseDate(text);
+  if (parsed === null) return null;
+  var match = /(\p{Nd}{1,2}):(\p{Nd}{2})/u.exec(text);
+  if (match && (text.indexOf("T") >= 0 || text.indexOf(" ") >= 0)) {
+    var hh = String(ndNum(match[1]));
+    var mm = String(ndNum(match[2]));
+    if (hh.length < 2) hh = "0" + hh;
+    if (mm.length < 2) mm = "0" + mm;
+    return isoDate(parsed) + " " + hh + ":" + mm;
+  }
+  return isoDate(parsed);
+}
+function emailProblem(email) {
+  var text = pyStrip(email || "");
+  if (!text) return "blank";
+  if (cpLen(text) > 254) return "longer than 254 characters";
+  var atCount = text.split("@").length - 1;
+  if (atCount !== 1) return "does not contain exactly one @";
+  var at = text.lastIndexOf("@");
+  var local = text.slice(0, at), domain = text.slice(at + 1);
+  if (!local || cpLen(local) > 64)
+    return "local part is blank or longer than 64 characters";
+  if (local.charAt(0) === "." ||
+      local.charAt(local.length - 1) === ".")
+    return "local part starts or ends with a dot";
+  if (text.indexOf("..") >= 0) return "contains consecutive dots";
+  if (!EMAIL_RE.test(text))
+    return "does not match a valid address shape";
+  var tld = domain.slice(domain.lastIndexOf(".") + 1);
+  if (cpLen(tld) < 2 || !/^\p{L}+$/u.test(tld))
+    return "top level domain " + pyRepr(tld) + " is not plausible";
+  return null;
+}
+function splitEmail(email) {
+  var text = pyStrip(email || "");
+  var at = text.lastIndexOf("@");
+  if (at < 0) return [text.toLowerCase(), ""];
+  return [text.slice(0, at).toLowerCase(),
+          text.slice(at + 1).toLowerCase()];
+}
+function normalizedEmail(email, stripPlus) {
+  var parts = splitEmail(email);
+  var local = parts[0], domain = parts[1];
+  if (stripPlus) local = local.split("+")[0];
+  if (!domain) return local;
+  return local + "@" + domain;
+}
+function phoneProblem(phone) {
+  var text = pyStrip(phone || "");
+  if (!text) return null;
+  if (!PHONE_CHARS_RE.test(text))
+    return "contains characters a phone number cannot have";
+  var digits = 0;
+  for (const ch of text) if (digitValue(ch) !== null) digits++;
+  if (digits < 7) return "has only " + digits + " digits";
+  if (digits > 15)
+    return "has " + digits + " digits, past the 15 digit E.164 limit";
+  return null;
+}
+function normalizedPhone(phone) {
+  // Python re.sub(r"\D", "") keeps Unicode decimal digits as
+  // they are, so an Arabic-Indic number does not compare equal
+  // to the same number written with ASCII digits.
+  var digits = "";
+  for (const ch of String(phone || "")) {
+    if (digitValue(ch) !== null) digits += ch;
+  }
+  if (cpLen(digits) === 11 && digits.charAt(0) === "1")
+    digits = digits.slice(1);
+  return digits;
+}
+// Python float(): surrounding whitespace from a narrower set
+// than str.strip(), Unicode digits, underscores between digits,
+// inf, infinity and nan.
+var FLOAT_WS_CLASS = "\\t\\n\\v\\f\\r \\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+function pyFloat(text) {
+  var t = String(text).replace(
+    new RegExp("^[" + FLOAT_WS_CLASS + "]+|[" + FLOAT_WS_CLASS + "]+$", "g"),
+    "");
+  var folded = foldDigits(t);
+  var m = /^([+-]?)(inf|infinity|nan)$/.exec(folded);
+  if (m) {
+    if (m[2] === "nan") return NaN;
+    return m[1] === "-" ? -Infinity : Infinity;
+  }
+  var DIG = "\\d(?:_?\\d)*";
+  var re = new RegExp("^[+-]?(?:(?:" + DIG + ")(?:\\.(?:(?:" + DIG +
+                      "))?)?|\\.(?:" + DIG + "))(?:[eE][+-]?(?:" +
+                      DIG + "))?$");
+  if (!re.test(folded)) return null;
+  return parseFloat(folded.replace(/_/g, ""));
+}
+function parseNumber(raw) {
+  var text = pyStrip(raw || "").toLowerCase();
+  if (!text) return null;
+  text = pyStrip(text.split("$").join("").split(",").join(""));
+  var multiplier = 1.0;
+  if (text.endsWith("k")) {
+    multiplier = 1000.0; text = pyStrip(text.slice(0, -1));
+  } else if (text.endsWith("m")) {
+    multiplier = 1000000.0; text = pyStrip(text.slice(0, -1));
+  }
+  var value = pyFloat(text);
+  if (value === null) return null;
+  return value * multiplier;
+}
+function isValidIpv6(host) {
+  var zone = host.indexOf("%");
+  var addr = zone >= 0 ? host.slice(0, zone) : host;
+  if (zone >= 0 && !/^%25[A-Za-z0-9\-._~!$&'()*+,;=]+$/.test(
+        host.slice(zone))) return false;
+  if (addr.indexOf(":") < 0) return false;
+  var halves = addr.split("::");
+  if (halves.length > 2) return false;
+  function groups(part) {
+    if (part === "") return [];
+    return part.split(":");
+  }
+  var left = groups(halves[0]);
+  var right = halves.length === 2 ? groups(halves[1]) : null;
+  var all = right === null ? left : left.concat(right);
+  var count = 0;
+  for (var i = 0; i < all.length; i++) {
+    var g = all[i];
+    if (g.indexOf(".") >= 0) {
+      if (i !== all.length - 1) return false;
+      var octets = g.split(".");
+      if (octets.length !== 4) return false;
+      for (var j = 0; j < 4; j++) {
+        if (!/^\d{1,3}$/.test(octets[j]) ||
+            Number(octets[j]) > 255) return false;
+      }
+      count += 2;
+    } else {
+      if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return false;
+      count += 1;
+    }
+  }
+  if (right === null) return count === 8;
+  return count < 8;
+}
+// urllib.parse.urlparse(text).hostname, including the fatal
+// ValueErrors for bracketed hosts and NFKC-dangerous netlocs.
+function urlparseHostname(text) {
+  var cleaned = text.replace(/[\t\r\n]/g, "");
+  cleaned = cleaned.replace(/^[\x00-\x20]+/, "");
+  var schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
+  if (!schemeMatch) return "";
+  var rest = cleaned.slice(schemeMatch[0].length);
+  if (!rest.startsWith("//")) return "";
+  rest = rest.slice(2);
+  var end = rest.length;
+  ["/", "?", "#"].forEach(function (ch) {
+    var idx = rest.indexOf(ch);
+    if (idx >= 0 && idx < end) end = idx;
+  });
+  var netloc = rest.slice(0, end);
+  // NFKC check, ignoring the bracketed host segment.
+  var probe = netloc;
+  var bracketStart = probe.indexOf("[");
+  if (bracketStart >= 0) {
+    var bracketEnd = probe.indexOf("]", bracketStart);
+    if (bracketEnd >= 0)
+      probe = probe.slice(0, bracketStart) + probe.slice(bracketEnd + 1);
+  }
+  for (const ch of probe) {
+    if (ch === "@" || ch === ":") continue;
+    var norm = ch.normalize("NFKC");
+    if (/[/?#@:]/.test(norm))
+      throw new Error("netloc " + pyRepr(netloc) +
+                      " contains invalid characters under " +
+                      "NFKC normalization");
+  }
+  var hostport = netloc.slice(netloc.lastIndexOf("@") + 1);
+  if (hostport.indexOf("[") >= 0 || hostport.indexOf("]") >= 0) {
+    if (!hostport.startsWith("["))
+      throw new Error("Invalid IPv6 URL");
+    var close = hostport.indexOf("]");
+    if (close < 0) throw new Error("Invalid IPv6 URL");
+    var after = hostport.slice(close + 1);
+    if (after !== "" && !after.startsWith(":"))
+      throw new Error("Invalid IPv6 URL");
+    var host = hostport.slice(1, close).toLowerCase();
+    if (host.startsWith("v")) {
+      if (!/^v[0-9a-fA-F]+\.[A-Za-z0-9\-._~!$&'()*+,;=:]+$/.test(host))
+        throw new Error("IPvFuture address is invalid");
+    } else if (!isValidIpv6(host)) {
+      throw new Error(pyRepr(host) +
+                      " does not appear to be an IPv4 or IPv6 address");
+    }
+    return host;
+  }
+  var colon = hostport.indexOf(":");
+  var plain = colon >= 0 ? hostport.slice(0, colon) : hostport;
+  return plain.toLowerCase();
+}
+function websiteDomain(raw) {
+  var text = pyStrip(raw || "").toLowerCase();
+  if (!text || text.indexOf(" ") >= 0) return null;
+  if (text.indexOf("://") < 0) text = "https://" + text;
+  var host = urlparseHostname(text) || "";
+  if (host.startsWith("www.")) host = host.slice(4);
+  if (host.indexOf(".") < 0 ||
+      !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host))
+    return null;
+  var tld = host.slice(host.lastIndexOf(".") + 1);
+  if (cpLen(tld) < 2 || !/^\p{L}+$/u.test(tld)) return null;
+  return host;
+}
+function domainsMatch(emailDomain, siteDomain) {
+  if (!emailDomain || !siteDomain) return false;
+  return emailDomain === siteDomain ||
+    emailDomain.endsWith("." + siteDomain) ||
+    siteDomain.endsWith("." + emailDomain);
+}
+function leadName(row) {
+  var parts = [pyStrip(gv(row, "first_name")),
+               pyStrip(gv(row, "last_name"))];
+  var name = parts.filter(function (p) { return p; }).join(" ");
+  return name || pyStrip(gv(row, "full_name"));
+}
+function leadLabel(row) {
+  var email = pyStrip(gv(row, "email"));
+  if (email) return email;
+  var name = leadName(row);
+  if (name) return name;
+  var leadId = pyStrip(gv(row, "lead_id"));
+  if (leadId) return leadId;
+  return "(row " + row._row + ")";
+}
+function prepare(rows, opts) {
+  var newest = null;
+  rows.forEach(function (r) {
+    r._dates = {};
+    DATE_FIELDS.forEach(function (field) {
+      var parsed = parseDate(gv(r, field));
+      r._dates[field] = parsed;
+      if (parsed !== null &&
+          (newest === null || parsed.days > newest.days))
+        newest = parsed;
+    });
+    var status = normalizeValue(gv(r, "status"));
+    r._status_raw = status;
+    r._status = (OPEN_STATUSES.has(status) ||
+                 CLOSED_STATUSES.has(status)) ? status : null;
+    var rating = normalizeValue(gv(r, "rating"));
+    r._rating_raw = rating;
+    r._rating = RATINGS.has(rating) ? rating : null;
+    r._bools = {};
+    BOOLEAN_FIELDS.forEach(function (field) {
+      r._bools[field] = parseBool(gv(r, field));
+    });
+  });
+  var asOf, source;
+  if (opts.as_of !== null && opts.as_of !== undefined) {
+    asOf = opts.as_of; source = "--as-of flag";
+  } else if (newest !== null) {
+    asOf = newest; source = "newest date in file";
+  } else {
+    var now = new Date();
+    asOf = makeDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    source = "today (no dates in file)";
+  }
+  rows.forEach(function (r) {
+    r._as_of = asOf;
+    r._as_of_source = source;
+  });
+  return [asOf, source];
+}
+var CLEANUP_CODES = new Set([
+  "invalid_email", "domain_typo", "disposable_domain",
+  "duplicate_email", "unreachable_lead",
+  "email_opt_out_open", "do_not_call_open",
+  "never_contacted_new", "stale_open_lead"
+]);
+
+function audit(rows, opts) {
+  var findings = [];
+  function add(sev, code, row, lead, msg, fix) {
+    findings.push({ severity: sev, code: code, row: row,
+                    lead: lead, message: msg, fix: fix });
+  }
+  var prepared = prepare(rows, opts);
+  var asOf = prepared[0];
+  var hasActivityCol = opts.has_last_activity_column;
+
+  var seenExact = new Map();
+  var seenPlus = new Map();
+  var seenPhone = new Map();
+  var seenNameCompany = new Map();
+  var seenLeadId = new Map();
+  rows.forEach(function (r) {
+    var row = r._row;
+    var label = leadLabel(r);
+    var email = pyStrip(gv(r, "email"));
+    var parts = splitEmail(email);
+    var local = parts[0], domain = parts[1];
+    var status = r._status;
+    var rating = r._rating;
+    var isOpen = OPEN_STATUSES.has(status);
+    var converted = r._bools.is_converted === true;
+    var company = pyStrip(gv(r, "company"));
+    var name = leadName(r);
+    var phone = pyStrip(gv(r, "phone"));
+    var mobile = pyStrip(gv(r, "mobile"));
+    var created = r._dates.created;
+    var activity = r._dates.last_activity;
+    var convertedDate = r._dates.converted_date;
+
+    if (r._extra_cells) {
+      add("error", "bad_row", row, label,
+          "Row has " + r._extra_cells + " more cell(s) than the header; an " +
+          "unquoted comma has shifted the columns",
+          "Quote fields that contain commas and re-export.");
+    }
+
+    var lastName = pyStrip(gv(r, "last_name"));
+    if (opts.has_last_name_column && !lastName &&
+        !pyStrip(gv(r, "full_name"))) {
+      add("error", "missing_last_name", row, label,
+          "Lead has no LastName, a required Salesforce field",
+          "A lead with no last name cannot be saved or " +
+          "converted cleanly. Find the name, merge the " +
+          "record into the real lead, or delete it.");
+    } else if (PLACEHOLDER_VALUES.has(normalizeValue(lastName))) {
+      add("warning", "placeholder_last_name", row, label,
+          "LastName " + pyRepr(lastName) + " is filler, not a name",
+          "Replace placeholder names before reps or " +
+          "personalised emails use them.");
+    }
+    if (opts.has_first_name_column && lastName &&
+        !pyStrip(gv(r, "first_name")) &&
+        !pyStrip(gv(r, "full_name"))) {
+      add("warning", "missing_first_name", row, label,
+          "Lead has no FirstName",
+          "Personalised outreach and duplicate matching " +
+          "both need a first name. Fill it in or merge " +
+          "the record.");
+    }
+    if (opts.has_company_column && !company) {
+      add("error", "missing_company", row, label,
+          "Lead has no Company, a required Salesforce field",
+          "A lead with no company cannot convert into " +
+          "an account. Find the company, merge the " +
+          "record, or delete it.");
+    } else if (PLACEHOLDER_VALUES.has(normalizeValue(company))) {
+      add("warning", "placeholder_company", row, label,
+          "Company " + pyRepr(company) + " is filler, not a company",
+          "Placeholder companies pollute account reports " +
+          "and break conversion. Replace it with the " +
+          "real company.");
+    }
+    var leadId = pyStrip(gv(r, "lead_id"));
+    if (leadId) {
+      if (!LEAD_ID_RE.test(leadId)) {
+        add("warning", "invalid_lead_id", row, label,
+            "Id " + pyRepr(leadId) + " is not a Salesforce Lead Id (15 or " +
+            "18 characters starting 00Q)",
+            "Check the export: this row may be a " +
+            "contact, an account, or a spreadsheet " +
+            "invention, and updates keyed on it will " +
+            "fail.");
+      }
+      var idKey = leadId.toLowerCase();
+      if (seenLeadId.has(idKey)) {
+        add("error", "duplicate_lead_id", row, label,
+            "Id " + leadId + " already appears on row " +
+            seenLeadId.get(idKey),
+            "The same record exported twice inflates " +
+            "every count. De-duplicate the export " +
+            "before importing or reporting.");
+      } else {
+        seenLeadId.set(idKey, row);
+      }
+    }
+
+    var problem = email ? emailProblem(email) : null;
+    if (email && problem) {
+      add("error", "invalid_email", row, label,
+          "Email " + pyRepr(email) + " is not a plausible address (" +
+          problem + ")",
+          "Fix the address from the source system or " +
+          "remove the lead from send lists. Syntax " +
+          "only: this tool cannot prove a mailbox " +
+          "exists.");
+    }
+    if (!email && !phone && !mobile) {
+      if (opts.has_email_column || opts.has_phone_column ||
+          opts.has_mobile_column) {
+        add("error", "unreachable_lead", row, label,
+            "Lead has no email, no phone and no " +
+            "mobile, so nobody can contact them",
+            "Find a contact channel, merge the record " +
+            "into the real lead, or delete it. It " +
+            "inflates pipeline while being unworkable.");
+      }
+    } else if (!email && opts.has_email_column) {
+      add("warning", "missing_email", row, label,
+          "Lead has no email address",
+          "Sequences, matching and conversion all key " +
+          "on email. Add the address or accept this " +
+          "lead is phone-only.");
+    } else if (email && !phone && !mobile &&
+               (opts.has_phone_column || opts.has_mobile_column)) {
+      add("warning", "missing_phone", row, label,
+          "Lead has neither Phone nor MobilePhone",
+          "Reps cannot call this lead. Add a number " +
+          "or accept it is email-only.");
+    }
+    [["phone", phone, "invalid_phone"],
+     ["mobile", mobile, "invalid_mobile"]].forEach(function (entry) {
+      var issue = phoneProblem(entry[1]);
+      if (issue) {
+        add("warning", entry[2], row, label,
+            (entry[0] === "phone" ? "Phone" : "MobilePhone") + " " +
+            pyRepr(entry[1]) + " " + issue,
+            "Fix the number or clear it. Diallers " +
+            "reject malformed numbers and reps stop " +
+            "trusting the record.");
+      }
+    });
+
+    if (email && !problem) {
+      if (DOMAIN_TYPOS.has(domain)) {
+        add("warning", "domain_typo", row, label,
+            "Email domain " + domain + " looks like a typo of " +
+            DOMAIN_TYPOS.get(domain),
+            "Confirm and fix to " + DOMAIN_TYPOS.get(domain) +
+            ". Mail to the typo domain bounces or goes nowhere.");
+      }
+      if (ROLE_LOCAL_PARTS.has(local.split("+")[0])) {
+        add("warning", "role_address", row, label,
+            "Email " + pyRepr(email) + " is a role address, not a person",
+            "Shared inboxes rarely reply to a " +
+            "sequence. Find the named person or keep " +
+            "this out of rep cadences.");
+      }
+      if (DISPOSABLE_DOMAINS.has(domain)) {
+        add("warning", "disposable_domain", row, label,
+            "Email domain " + domain + " is a disposable mailbox " +
+            "service",
+            "Throwaway addresses are not buyers. " +
+            "Remove from cadences and check the form " +
+            "that let it in.");
+      }
+      if (FREE_MAIL_DOMAINS.has(domain) && company) {
+        add("warning", "free_mail_company_lead", row, label,
+            "Lead at " + pyRepr(company) + " uses free-mail domain " +
+            domain,
+            "A gmail.com style address on a company " +
+            "lead breaks domain-based account " +
+            "matching. Ask for the work address.");
+      }
+    }
+
+    if (email && !problem) {
+      var exactKey = normalizedEmail(email, false);
+      var plusKey = normalizedEmail(email, true);
+      if (seenExact.has(exactKey)) {
+        add("error", "duplicate_email", row, label,
+            "Email " + pyRepr(email) + " already appears on row " +
+            seenExact.get(exactKey),
+            "Merge the duplicates in Salesforce so " +
+            "activity, owner and status live on one " +
+            "record.");
+      } else {
+        seenExact.set(exactKey, row);
+        if (seenPlus.has(plusKey)) {
+          add("warning", "duplicate_plus_tag", row, label,
+              "Email " + pyRepr(email) + " reaches the same inbox as " +
+              "row " + seenPlus.get(plusKey) +
+              " once the plus tag is removed",
+              "Plus addressing can be deliberate, so " +
+              "confirm before merging.");
+        } else {
+          seenPlus.set(plusKey, row);
+        }
+      }
+    }
+    var phoneKeys = [];
+    [phone, mobile].forEach(function (value) {
+      var digits = normalizedPhone(value);
+      if (cpLen(digits) >= 7 && !phoneProblem(value))
+        phoneKeys.push(digits);
+    });
+    var dupPhoneRow = null;
+    for (var pi = 0; pi < phoneKeys.length; pi++) {
+      if (seenPhone.has(phoneKeys[pi])) {
+        var other = seenPhone.get(phoneKeys[pi]);
+        if (other[0] !== row &&
+            other[1] !== normalizedEmail(email, false)) {
+          dupPhoneRow = other[0];
+          break;
+        }
+      }
+    }
+    if (dupPhoneRow !== null) {
+      add("warning", "duplicate_phone", row, label,
+          "Phone number already appears on row " + dupPhoneRow +
+          " under a different email",
+          "Same number, different email usually means " +
+          "one person twice, or a shared switchboard. " +
+          "Confirm before merging.");
+    }
+    phoneKeys.forEach(function (digits) {
+      if (!seenPhone.has(digits))
+        seenPhone.set(digits, [row, normalizedEmail(email, false)]);
+    });
+    if (name && company) {
+      var ncKey = normalizeValue(name) + "\u0000" +
+                  normalizeValue(company);
+      if (seenNameCompany.has(ncKey)) {
+        var ncOther = seenNameCompany.get(ncKey);
+        if (ncOther[1] !== normalizedEmail(email, false)) {
+          add("warning", "probable_duplicate", row, label,
+              "Same name and company as row " + ncOther[0] +
+              " under a different email",
+              "Probably one person with two " +
+              "addresses. Confirm and merge so reps " +
+              "do not work the same lead twice.");
+        }
+      } else {
+        seenNameCompany.set(ncKey,
+                            [row, normalizedEmail(email, false)]);
+      }
+    }
+
+    if (opts.has_status_column) {
+      if (!r._status_raw) {
+        add("warning", "missing_status", row, label,
+            "Lead has no Status",
+            "Status drives every list view. Set it, " +
+            "or the lead falls out of rep queues.");
+      } else if (status === null) {
+        add("warning", "unknown_status", row, label,
+            "Status " + pyRepr(pyStrip(gv(r, "status"))) +
+            " is not a Salesforce default or common custom value",
+            "Custom statuses can be deliberate. " +
+            "Confirm this one is, and that list views " +
+            "include it, or fix the spelling.");
+      }
+    }
+    if (opts.has_rating_column && r._rating_raw && rating === null) {
+      add("warning", "unknown_rating", row, label,
+          "Rating " + pyRepr(pyStrip(gv(r, "rating"))) +
+          " is not Hot, Warm or Cold",
+          "Custom ratings can be deliberate. Confirm " +
+          "this one is, or fix the spelling so " +
+          "prioritisation views catch the lead.");
+    }
+    if (converted && isOpen) {
+      add("error", "converted_open_status", row, label,
+          "IsConverted is true but Status " +
+          pyRepr(pyStrip(gv(r, "status"))) + " is still open",
+          "A converted lead in an open status gets " +
+          "worked like a fresh prospect and counted in " +
+          "open pipeline. Close the status or undo " +
+          "the conversion flag.");
+    }
+    if (CONVERTED_STATUSES.has(status) &&
+        opts.has_is_converted_column && !converted) {
+      add("error", "closed_converted_not_flagged", row, label,
+          "Status is " + pyRepr(pyStrip(gv(r, "status"))) +
+          " but IsConverted is not true",
+          "Conversion reports key on IsConverted, so " +
+          "this conversion is invisible. Set the flag " +
+          "through a real conversion, or correct the " +
+          "status.");
+    }
+    if ((converted || CONVERTED_STATUSES.has(status)) &&
+        opts.has_converted_date_column &&
+        !pyStrip(gv(r, "converted_date"))) {
+      add("error", "converted_no_date", row, label,
+          "Lead is converted but ConvertedDate is blank",
+          "Conversion timing reports cannot place this " +
+          "lead. Backfill the date from the account " +
+          "or opportunity it became.");
+    }
+    if (convertedDate !== null && !converted &&
+        !CONVERTED_STATUSES.has(status) &&
+        opts.has_is_converted_column) {
+      add("error", "converted_date_not_converted", row, label,
+          "ConvertedDate is " + isoDate(convertedDate) +
+          " but the lead is not marked converted",
+          "Either the conversion happened and " +
+          "IsConverted and Status are stale, or the " +
+          "date is wrong. Fix one side so reports " +
+          "agree.");
+    }
+    if (rating === "hot" && REJECTED_STATUSES.has(status)) {
+      add("warning", "hot_rejected_lead", row, label,
+          "Rating is Hot but Status " +
+          pyRepr(pyStrip(gv(r, "status"))) +
+          " says the lead was rejected",
+          "One of the two fields is stale. A Hot lead " +
+          "should be worked, a rejected lead should " +
+          "not top prioritisation views.");
+    }
+
+    BOOLEAN_FIELDS.forEach(function (field) {
+      var raw = pyStrip(gv(r, field));
+      if (raw && opts["has_" + field + "_column"] &&
+          r._bools[field] === null) {
+        add("warning", "unknown_boolean_value", row, label,
+            FIELD_LABELS[field] + " value " + pyRepr(raw) +
+            " is not true or false",
+            "Checkbox fields must export as true or " +
+            "false. Anything else is read as unknown, " +
+            "which is dangerous on consent fields.");
+      }
+    });
+    if (r._bools.email_opt_out === true && isOpen) {
+      add("warning", "email_opt_out_open", row, label,
+          "HasOptedOutOfEmail is true but the lead is " +
+          "still in an open status",
+          "Exclude this lead from every send and " +
+          "sequence, and check list views do not pick " +
+          "it up. Working an opted-out lead is a " +
+          "compliance problem, not a data tidy.");
+    }
+    if (r._bools.do_not_call === true && isOpen) {
+      add("warning", "do_not_call_open", row, label,
+          "DoNotCall is true but the lead is still in " +
+          "an open status",
+          "Exclude this lead from call lists and " +
+          "diallers. Working a do-not-call lead is a " +
+          "compliance problem, not a data tidy.");
+    }
+
+    if (opts.has_owner_column && !pyStrip(gv(r, "owner"))) {
+      add("warning", "missing_owner", row, label,
+          "Lead has no OwnerId or owner",
+          "Nobody owns the follow-up, so the lead " +
+          "falls out of every rep list view. Assign " +
+          "an owner or a queue.");
+    }
+    if (opts.has_lead_source_column &&
+        !pyStrip(gv(r, "lead_source"))) {
+      add("warning", "missing_lead_source", row, label,
+          "Lead has no LeadSource",
+          "Source reporting cannot credit the channel " +
+          "that produced this lead. Fill it in, " +
+          "especially on imported records.");
+    }
+
+    var website = pyStrip(gv(r, "website"));
+    if (website) {
+      var siteDomain = websiteDomain(website);
+      if (siteDomain === null) {
+        add("warning", "invalid_website", row, label,
+            "Website " + pyRepr(website) + " has no plausible domain",
+            "Fix the Website field. Reps and matching " +
+            "tools both follow it.");
+      } else if (email && !problem && domain &&
+                 !FREE_MAIL_DOMAINS.has(domain) &&
+                 !DISPOSABLE_DOMAINS.has(domain) &&
+                 !DOMAIN_TYPOS.has(domain) &&
+                 !domainsMatch(domain, siteDomain)) {
+        add("warning", "website_email_mismatch", row, label,
+            "Email domain " + domain + " does not match Website " +
+            "domain " + siteDomain,
+            "Either the person changed jobs, the " +
+            "company association is wrong, or the " +
+            "website is. Confirm before outreach " +
+            "references the wrong company.");
+      }
+    }
+
+    var revenueRaw = pyStrip(gv(r, "annual_revenue"));
+    if (revenueRaw) {
+      var revenue = parseNumber(revenueRaw);
+      if (revenue === null) {
+        add("warning", "invalid_annual_revenue", row, label,
+            "AnnualRevenue " + pyRepr(revenueRaw) + " is not a number",
+            "Revenue segmentation skips unreadable " +
+            "values. Export the raw number.");
+      } else if (revenue < 0) {
+        add("warning", "negative_annual_revenue", row, label,
+            "AnnualRevenue is " + revenueRaw + ", below zero",
+            "Negative revenue is a data entry error " +
+            "that distorts territory and scoring " +
+            "rules. Fix or clear it.");
+      } else if (revenue === 0) {
+        add("warning", "zero_annual_revenue", row, label,
+            "AnnualRevenue is zero",
+            "Zero usually means unknown typed as a " +
+            "number. Clear it so segmentation treats " +
+            "the lead as unknown, not tiny.");
+      }
+    }
+    var employeesRaw = pyStrip(gv(r, "employees"));
+    if (employeesRaw) {
+      var employees = parseNumber(employeesRaw);
+      if (employees === null) {
+        add("warning", "invalid_employee_count", row, label,
+            "NumberOfEmployees " + pyRepr(employeesRaw) +
+            " is not a number",
+            "Headcount segmentation skips unreadable " +
+            "values. Export the raw number.");
+      } else if (employees < 0 || Number.isNaN(employees) ||
+                 employees === Infinity ||
+                 employees !== Math.trunc(employees)) {
+        // The CLI crashes on int(NaN) and int(infinity) here
+        // (but not on -infinity, which short-circuits the
+        // negative check); surface the same fatal message.
+        if (Number.isNaN(employees))
+          throw new Error("cannot convert float NaN to integer");
+        if (employees === Infinity)
+          throw new Error("cannot convert float infinity to integer");
+        add("warning", "invalid_employee_count", row, label,
+            "NumberOfEmployees is " + employeesRaw +
+            ", not a whole headcount",
+            "Fix the headcount. Fractional or " +
+            "negative employees distort scoring and " +
+            "territory rules.");
+      } else if (employees === 0) {
+        add("warning", "zero_employee_count", row, label,
+            "NumberOfEmployees is zero",
+            "Zero usually means unknown typed as a " +
+            "number. Clear it so segmentation treats " +
+            "the lead as unknown, not empty.");
+      }
+    }
+
+    var postal = pyStrip(gv(r, "postal_code"));
+    var country = normalizeValue(gv(r, "country"));
+    if (postal && US_COUNTRIES.has(country) &&
+        !US_ZIP_RE.test(postal)) {
+      add("warning", "invalid_postal_code", row, label,
+          "PostalCode " + pyRepr(postal) + " is not a US ZIP code",
+          "Territory assignment keys on ZIP. Fix the " +
+          "code or the country.");
+    }
+
+    DATE_FIELDS.forEach(function (field) {
+      var raw = pyStrip(gv(r, field));
+      if (!raw || !opts["has_" + field + "_column"]) return;
+      var parsed = r._dates[field];
+      if (parsed === null) {
+        add("warning", "invalid_date", row, label,
+            FIELD_LABELS[field] + " value " + pyRepr(raw) +
+            " is not a date this tool can read",
+            "Export ISO dates so staleness and " +
+            "conversion timing can be judged.");
+      } else if (parsed.days > asOf.days) {
+        add("warning", "future_date", row, label,
+            FIELD_LABELS[field] + " date " + isoDate(parsed) +
+            " is after the as-of date " + isoDate(asOf),
+            "A future date hides a stale lead or " +
+            "invents a conversion. Check the source " +
+            "system clock and the export.");
+      }
+    });
+    if (opts.has_created_column && !pyStrip(gv(r, "created"))) {
+      add("warning", "missing_created_date", row, label,
+          "Lead has no CreatedDate",
+          "Age, staleness and speed-to-lead reporting " +
+          "all need CreatedDate. Check the export " +
+          "includes it.");
+    }
+    if (created !== null && activity !== null &&
+        activity.days < created.days) {
+      add("warning", "activity_before_created", row, label,
+          "LastActivityDate " + isoDate(activity) +
+          " is before CreatedDate " + isoDate(created),
+          "Activity cannot predate the lead. One of " +
+          "the dates is wrong, and staleness is being " +
+          "judged on it.");
+    }
+    var modified = r._dates.last_modified;
+    if (created !== null && modified !== null &&
+        modified.days < created.days) {
+      add("warning", "modified_before_created", row, label,
+          "LastModifiedDate " + isoDate(modified) +
+          " is before CreatedDate " + isoDate(created),
+          "A record cannot be modified before it " +
+          "exists. Check for a bad import mapping.");
+    }
+    if (created !== null && convertedDate !== null &&
+        convertedDate.days < created.days) {
+      add("error", "converted_before_created", row, label,
+          "ConvertedDate " + isoDate(convertedDate) +
+          " is before CreatedDate " + isoDate(created),
+          "A lead cannot convert before it exists. " +
+          "Conversion cycle reporting is wrong until " +
+          "one date is fixed.");
+    }
+    if (activity !== null && convertedDate !== null &&
+        activity.days > convertedDate.days && converted) {
+      add("warning", "activity_after_conversion", row, label,
+          "LastActivityDate " + isoDate(activity) +
+          " is after ConvertedDate " + isoDate(convertedDate),
+          "Activity on a converted lead usually " +
+          "belongs on the contact or account. Check " +
+          "reps are not still working the lead.");
+    }
+
+    var silenced = r._bools.email_opt_out === true ||
+                   r._bools.do_not_call === true;
+    var stale = false;
+    if (isOpen && !converted && !silenced) {
+      if (status === "new" && activity === null &&
+          hasActivityCol && created !== null) {
+        var ageNew = asOf.days - created.days;
+        if (BigInt(ageNew) >= opts.new_lead_days) {
+          add("warning", "never_contacted_new", row, label,
+              "Status is New, created " + ageNew + " days ago, " +
+              "with no activity ever",
+              "Speed to lead is the whole game on " +
+              "New leads. Work it today, reassign " +
+              "it, or close it honestly.");
+          stale = true;
+        }
+      } else if (activity !== null) {
+        var idle = asOf.days - activity.days;
+        if (BigInt(idle) >= opts.stale_days) {
+          add("warning", "stale_open_lead", row, label,
+              "Open lead with no activity for " + idle +
+              " days (stale window " + opts.stale_days.toString() + ")",
+              "Work it, nurture it, or close it. " +
+              "Stale open leads inflate pipeline " +
+              "and hide the leads worth calling.");
+          stale = true;
+        }
+      } else if (hasActivityCol && created !== null) {
+        var age = asOf.days - created.days;
+        if (BigInt(age) >= opts.stale_days) {
+          add("warning", "stale_open_lead", row, label,
+              "Open lead created " + age + " days ago with " +
+              "no activity ever (stale window " +
+              opts.stale_days.toString() + ")",
+              "Work it, nurture it, or close it. " +
+              "Stale open leads inflate pipeline " +
+              "and hide the leads worth calling.");
+          stale = true;
+        }
+      }
+    }
+    if (stale && rating === "hot") {
+      add("warning", "hot_lead_stale", row, label,
+          "Rating is Hot but the lead is stale or " +
+          "never contacted",
+          "Hot leads going cold is the most " +
+          "expensive rot in the org. Work it first " +
+          "or downgrade the rating honestly.");
+    }
+  });
+
+  if (rows.length && opts.has_created_column) {
+    var clusters = new Map();
+    rows.forEach(function (r) {
+      var key = createdClusterKey(gv(r, "created"));
+      if (key !== null) {
+        if (!clusters.has(key)) clusters.set(key, []);
+        clusters.get(key).push(r);
+      }
+    });
+    var keys = Array.from(clusters.keys()).sort(cmpPyStr);
+    keys.forEach(function (key) {
+      var block = clusters.get(key);
+      if (BigInt(block.length) >= opts.bulk_threshold &&
+          block.length * 5 >= rows.length) {
+        var sources = new Map();
+        block.forEach(function (r) {
+          var source = pyStrip(gv(r, "lead_source")) || "(blank)";
+          sources.set(source, (sources.get(source) || 0) + 1);
+        });
+        var top = mostCommon(sources, 1)[0];
+        add("warning", "bulk_import_smell", 0, "(file)",
+            block.length + " leads share CreatedDate " + key +
+            " (" + top[1] + " of them LeadSource " + pyRepr(top[0]) +
+            "), " + formatFixedPy(100.0 * block.length / rows.length, 1) +
+            " percent of the export",
+            "A same-minute block is an import, not " +
+            "demand. Confirm the list was consented " +
+            "and deduplicated before reps work it.");
+      }
+    });
+  }
+  return findings;
+}
+function mostCommon(counter, limit) {
+  // Python Counter.most_common: count descending, ties keep
+  // first-insertion order.
+  var entries = Array.from(counter.entries());
+  entries = entries.map(function (entry, idx) {
+    return [entry[0], entry[1], idx];
+  });
+  entries.sort(function (a, b) {
+    if (a[1] !== b[1]) return b[1] - a[1];
+    return a[2] - b[2];
+  });
+  var out = entries.map(function (e) { return [e[0], e[1]]; });
+  return limit === undefined ? out : out.slice(0, limit);
+}
+function counterMap(values) {
+  var counter = new Map();
+  values.forEach(function (v) {
+    counter.set(v, (counter.get(v) || 0) + 1);
+  });
+  return new Map(mostCommon(counter));
+}
+function isConvertedRow(row) {
+  return row._bools.is_converted === true ||
+         CONVERTED_STATUSES.has(row._status);
+}
+function cleanupCandidates(rows, findings) {
+  var byRow = new Map();
+  rows.forEach(function (r) { byRow.set(r._row, r); });
+  var picked = new Map();
+  findings.forEach(function (f) {
+    if (!CLEANUP_CODES.has(f.code)) return;
+    var r = byRow.get(f.row);
+    if (r === undefined || isConvertedRow(r)) return;
+    var email = pyStrip(gv(r, "email"));
+    var key = email.toLowerCase() || leadLabel(r).toLowerCase();
+    if (!picked.has(key)) {
+      picked.set(key, { email: email, lead: leadLabel(r),
+                        row: f.row, codes: [] });
+    }
+    var entry = picked.get(key);
+    if (entry.codes.indexOf(f.code) < 0) entry.codes.push(f.code);
+  });
+  return Array.from(picked.keys()).sort(cmpPyStr).map(function (k) {
+    return picked.get(k);
+  });
+}
+
+function summarize(rows, findings, opts) {
+  var errors = findings.filter(function (f) {
+    return f.severity === "error";
+  });
+  var warnings = findings.filter(function (f) {
+    return f.severity === "warning";
+  });
+  var denom = Math.max(rows.length, 1);
+  var health = Math.max(0, 100 - Math.floor(
+    (100 * errors.length + 20 * warnings.length) / denom));
+  var asOf = rows.length ? rows[0]._as_of : opts.as_of;
+  var asOfSource = rows.length ? rows[0]._as_of_source : "no rows";
+
+  function countWhere(pred) {
+    return rows.filter(pred).length;
+  }
+  var withEmail = countWhere(function (r) {
+    return pyStrip(gv(r, "email")) !== "";
+  });
+  var optedOut = countWhere(function (r) {
+    return r._bools.email_opt_out === true;
+  });
+  var doNotCall = countWhere(function (r) {
+    return r._bools.do_not_call === true;
+  });
+  var openLeads = rows.filter(function (r) {
+    return OPEN_STATUSES.has(r._status);
+  });
+  var converted = countWhere(isConvertedRow);
+  var closed = countWhere(function (r) {
+    return CLOSED_STATUSES.has(r._status);
+  });
+  var mailable = openLeads.filter(function (r) {
+    return pyStrip(gv(r, "email")) !== "" &&
+           !emailProblem(gv(r, "email")) &&
+           r._bools.email_opt_out !== true;
+  });
+  var callable = openLeads.filter(function (r) {
+    return (pyStrip(gv(r, "phone")) !== "" ||
+            pyStrip(gv(r, "mobile")) !== "") &&
+           r._bools.do_not_call !== true;
+  });
+  var role = countWhere(function (r) {
+    return ROLE_LOCAL_PARTS.has(
+      splitEmail(gv(r, "email"))[0].split("+")[0]);
+  });
+  var disposable = countWhere(function (r) {
+    return DISPOSABLE_DOMAINS.has(splitEmail(gv(r, "email"))[1]);
+  });
+  var freeMail = countWhere(function (r) {
+    return FREE_MAIL_DOMAINS.has(splitEmail(gv(r, "email"))[1]);
+  });
+  var withCompany = countWhere(function (r) {
+    return pyStrip(gv(r, "company")) !== "";
+  });
+  var withOwner = countWhere(function (r) {
+    return pyStrip(gv(r, "owner")) !== "";
+  });
+  var withPhone = countWhere(function (r) {
+    return pyStrip(gv(r, "phone")) !== "" ||
+           pyStrip(gv(r, "mobile")) !== "";
+  });
+  var withSource = countWhere(function (r) {
+    return pyStrip(gv(r, "lead_source")) !== "";
+  });
+
+  var mailableEmails = new Set(mailable.map(function (r) {
+    return normalizedEmail(gv(r, "email"), false);
+  }));
+  var candidates = cleanupCandidates(rows, findings);
+  var candidateEmails = new Set();
+  candidates.forEach(function (c) {
+    if (c.email) candidateEmails.add(c.email.toLowerCase());
+  });
+  var after = 0;
+  mailableEmails.forEach(function (e) {
+    if (!candidateEmails.has(e)) after++;
+  });
+  var reduction = null;
+  if (mailableEmails.size) {
+    reduction = formatFixedPy(
+      100.0 * (mailableEmails.size - after) / mailableEmails.size, 1);
+  }
+
+  var byCode = new Map();
+  findings.forEach(function (f) {
+    byCode.set(f.code, (byCode.get(f.code) || 0) + 1);
+  });
+  function codeCount(code) { return byCode.get(code) || 0; }
+  var statuses = counterMap(rows.map(function (r) {
+    return pyStrip(gv(r, "status")) || "(blank)";
+  }));
+  var ratings = counterMap(rows.map(function (r) {
+    return pyStrip(gv(r, "rating")) || "(blank)";
+  }));
+  var sources = counterMap(rows.map(function (r) {
+    return pyStrip(gv(r, "lead_source")) || "(blank)";
+  }));
+  var domains = new Map(mostCommon(counterMap(rows.map(function (r) {
+    return splitEmail(gv(r, "email"))[1] || "(none)";
+  })), 5));
+
+  var summary = {};
+  summary.leads = rows.length;
+  summary.errors = errors.length;
+  summary.warnings = warnings.length;
+  summary.health_score = health;
+  summary.as_of = asOf ? isoDate(asOf) : null;
+  summary.as_of_source = asOfSource;
+  summary.stale_days = opts.stale_days;
+  summary.new_lead_days = opts.new_lead_days;
+  summary.open_leads = openLeads.length;
+  summary.converted_leads = converted;
+  summary.closed_leads = closed;
+  summary.with_email = withEmail;
+  summary.mailable = mailable.length;
+  summary.callable = callable.length;
+  summary.opted_out = optedOut;
+  summary.do_not_call = doNotCall;
+  summary.never_contacted_new = codeCount("never_contacted_new");
+  summary.stale = codeCount("stale_open_lead");
+  summary.duplicates = codeCount("duplicate_email") +
+    codeCount("duplicate_plus_tag") + codeCount("duplicate_phone") +
+    codeCount("probable_duplicate") + codeCount("duplicate_lead_id");
+  summary.role_addresses = role;
+  summary.role_share_percent = formatFixedPy(100.0 * role / denom, 1);
+  summary.disposable = disposable;
+  summary.free_mail = freeMail;
+  summary.free_mail_share_percent =
+    formatFixedPy(100.0 * freeMail / denom, 1);
+  summary.with_company = withCompany;
+  summary.with_owner = withOwner;
+  summary.with_phone = withPhone;
+  summary.with_lead_source = withSource;
+  summary.cleanup_candidates = candidates.length;
+  summary.estimated_mailable_after_cleaning = after;
+  summary.estimated_reduction_percent = reduction;
+  summary.by_status = statuses;
+  summary.by_rating = ratings;
+  summary.by_source = sources;
+  summary.top_domains = domains;
+  summary.findings_by_code = new Map(mostCommon(byCode));
+  return summary;
+}
+function renderText(summary, findings, opts) {
+  var lines = [];
+  lines.push("salesforce-lead-doctor " + VERSION);
+  lines.push("Leads: " + summary.leads);
+  lines.push("Health score: " + summary.health_score + "/100");
+  lines.push("Errors: " + summary.errors + "  Warnings: " +
+             summary.warnings);
+  lines.push("As of: " + (summary.as_of === null ? "None"
+                                                : summary.as_of) + " (" +
+             summary.as_of_source + ")  Stale window: " +
+             summary.stale_days.toString() + " days  " +
+             "New-lead window: " +
+             summary.new_lead_days.toString() + " days");
+  lines.push("");
+  lines.push("Open: " + summary.open_leads + "  Converted: " +
+             summary.converted_leads + "  Closed: " +
+             summary.closed_leads);
+  lines.push("With email: " + summary.with_email +
+             "  Mailable open: " + summary.mailable +
+             "  Callable open: " + summary.callable +
+             "  Opted out: " + summary.opted_out +
+             "  Do not call: " + summary.do_not_call);
+  lines.push("Never-contacted New: " + summary.never_contacted_new +
+             "  Stale open: " + summary.stale +
+             "  Duplicate findings: " + summary.duplicates);
+  lines.push("Role addresses: " + summary.role_addresses + " (" +
+             summary.role_share_percent + " percent)" +
+             "  Disposable domains: " + summary.disposable +
+             "  Free-mail addresses: " + summary.free_mail + " (" +
+             summary.free_mail_share_percent + " percent)");
+  lines.push("With company: " + summary.with_company +
+             "  With owner: " + summary.with_owner +
+             "  With phone: " + summary.with_phone +
+             "  With lead source: " + summary.with_lead_source);
+  lines.push("");
+  lines.push("Cleanup candidates: " + summary.cleanup_candidates);
+  lines.push("Estimated mailable after cleaning: " +
+             summary.estimated_mailable_after_cleaning +
+             (summary.estimated_reduction_percent !== null
+               ? " (" + summary.estimated_reduction_percent +
+                 " percent lower)"
+               : ""));
+  lines.push("Converted leads are never cleanup " +
+             "candidates, however stale the record.");
+  [["By status:", "by_status"], ["By rating:", "by_rating"],
+   ["By lead source:", "by_source"],
+   ["Top domains:", "top_domains"]].forEach(function (pair) {
+    if (summary[pair[1]].size) {
+      lines.push("");
+      lines.push(pair[0]);
+      summary[pair[1]].forEach(function (count, name) {
+        lines.push("  " + name + ": " + count);
+      });
+    }
+  });
+  if (findings.length) {
+    lines.push("");
+    lines.push("Top fixes:");
+    Array.from(summary.findings_by_code.entries()).slice(0, 5)
+      .forEach(function (pair) {
+        lines.push("  " + pair[0] + " x" + pair[1]);
+      });
+    lines.push("");
+    lines.push("Findings:");
+    var grouped = new Map();
+    findings.forEach(function (f) {
+      var gkey = f.severity + "\u0000" + f.code;
+      if (!grouped.has(gkey))
+        grouped.set(gkey, { sev: f.severity, code: f.code, group: [] });
+      grouped.get(gkey).group.push(f);
+    });
+    var groups = Array.from(grouped.values()).sort(function (a, b) {
+      var ra = a.sev === "error" ? 0 : 1;
+      var rb = b.sev === "error" ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      if (a.group.length !== b.group.length)
+        return b.group.length - a.group.length;
+      return cmpPyStr(a.code, b.code);
+    });
+    groups.forEach(function (g) {
+      lines.push("[" + g.sev.toUpperCase() + "] " + g.code + " x" +
+                 g.group.length);
+      var shown = opts.verbose ? g.group
+                               : g.group.slice(0, opts.max_examples);
+      shown.forEach(function (f) {
+        var where = f.row ? "row " + f.row : "file";
+        lines.push("  " + where + " " + f.lead + ": " + f.message);
+        lines.push("    fix: " + f.fix);
+      });
+      if (g.group.length > shown.length) {
+        lines.push("  ... and " + (g.group.length - shown.length) +
+                   " more (use --verbose)");
+      }
+    });
+  } else {
+    lines.push("");
+    lines.push("No findings. This lead list is clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+function csvField(value) {
+  var s = String(value);
+  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+function renderCsv(findings) {
+  var lines = [["severity", "code", "row", "lead", "message", "fix"]
+    .join(",")];
+  findings.forEach(function (f) {
+    lines.push([f.severity, f.code, f.row, f.lead, f.message, f.fix]
+      .map(csvField).join(","));
+  });
+  return lines.join("\r\n") + "\r\n";
+}
+function renderCleanupCsv(candidates) {
+  var lines = [["email", "lead", "row", "reasons"].join(",")];
+  candidates.forEach(function (c) {
+    lines.push([c.email, c.lead, c.row, c.codes.join(";")]
+      .map(csvField).join(","));
+  });
+  return lines.join("\r\n") + "\r\n";
+}
+function loadRows(inputText) {
+  var text = inputText.charCodeAt(0) === 0xFEFF
+    ? inputText.slice(1) : inputText;
+  // The CLI reads every record before checking anything, so a
+  // CSV parse error anywhere beats the checks below.
+  var records = [];
+  var pos = 0;
+  var parsed;
+  while ((parsed = parseNextRecord(text, pos)) !== null) {
+    records.push(parsed.cells);
+    pos = parsed.nextPos;
+  }
+  if (!records.length) throw UsageError("file is empty");
+  var header = records[0].map(function (h) { return pyStrip(h); });
+  var normalized = header.map(normalizeHeader);
+  var colFor = {};
+  FIELD_HEADERS.forEach(function (pair) {
+    for (var i = 0; i < pair[1].length; i++) {
+      var idx = normalized.indexOf(normalizeHeader(pair[1][i]));
+      if (idx >= 0) {
+        colFor[pair[0]] = idx;
+        break;
+      }
+    }
+  });
+  var hasIdentity = IDENTITY_FIELDS.some(function (f) {
+    return f in colFor;
+  });
+  if (!hasIdentity) {
+    throw UsageError(
+      "no Id, Email, LastName or Company column found. " +
+      "This does not look like a Salesforce Leads export.");
+  }
+  var rows = [];
+  for (var idx = 1; idx < records.length; idx++) {
+    var cells = records[idx];
+    if (!cells.some(function (c) { return pyStrip(c) !== ""; }))
+      continue;
+    var record = { _row: idx + 1,
+                   _extra_cells: Math.max(0, cells.length -
+                                          header.length) };
+    FIELD_HEADERS.forEach(function (pair) {
+      var col = colFor[pair[0]];
+      record[pair[0]] = col !== undefined && col < cells.length
+        ? cells[col] : "";
+    });
+    rows.push(record);
+  }
+  return { rows: rows, colFor: colFor };
+}
+function pickOption(options, names) {
+  for (var i = 0; i < names.length; i++) {
+    if (options[names[i]] !== undefined) return options[names[i]];
+  }
+  return undefined;
+}
+// Python int() strips a narrower whitespace set than str.strip():
+// the \x1c to \x1f separators are not accepted around a number.
+var INT_WS_CLASS = "\\t\\n\\v\\f\\r \\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var INT_STRIP_RE = new RegExp(
+  "^[" + INT_WS_CLASS + "]+|[" + INT_WS_CLASS + "]+$", "g");
+function parsePyInt(value) {
+  var t = String(value).replace(INT_STRIP_RE, "");
+  var folded = foldDigits(t);
+  if (!/^[+-]?\d(?:_?\d)*$/.test(folded)) return null;
+  // CPython refuses integer strings longer than 4300 digits.
+  if (folded.replace(/[^0-9]/g, "").length > 4300) return null;
+  return BigInt(folded.replace(/_/g, ""));
+}
+function positiveIntOption(value, flag, defaultValue) {
+  if (value === undefined || value === null || value === "")
+    return BigInt(defaultValue);
+  var n = parsePyInt(value);
+  if (n === null) {
+    throw new Error("argument " + flag + ": " +
+                    pyRepr(String(value)) + " is not a whole number");
+  }
+  if (n < 1n) {
+    throw new Error("argument " + flag + ": must be at least 1, got " +
+                    n.toString());
+  }
+  return n;
+}
+function intOption(value, flag, defaultValue) {
+  if (value === undefined || value === null || value === "")
+    return defaultValue;
+  var n = parsePyInt(value);
+  if (n === null) {
+    throw new Error("argument " + flag + ": invalid int value: " +
+                    pyRepr(String(value)));
+  }
+  if (n < 0n) return 0;
+  return n > 1000000n ? 1000000 : Number(n);
+}
+function buildRun(inputText, options) {
+  var format = options.format || "text";
+  if (["text", "json", "csv"].indexOf(format) < 0) {
+    throw new Error("argument --format: invalid choice: " +
+      pyRepr(String(format)) + " (choose from 'text', 'json', 'csv')");
+  }
+  if (options.json) format = "json";
+  var failOn = pickOption(options, ["failOn", "fail_on"]);
+  if (failOn !== undefined && failOn !== null && failOn !== "" &&
+      ["error", "warning", "never"].indexOf(failOn) < 0) {
+    throw new Error("argument --fail-on: invalid choice: " +
+      pyRepr(String(failOn)) +
+      " (choose from 'error', 'warning', 'never')");
+  }
+  var staleDays = positiveIntOption(
+    pickOption(options, ["staleDays", "stale_days"]),
+    "--stale-days", 90);
+  var newLeadDays = positiveIntOption(
+    pickOption(options, ["newLeadDays", "new_lead_days"]),
+    "--new-lead-days", 7);
+  var bulkThreshold = positiveIntOption(
+    pickOption(options, ["bulkThreshold", "bulk_threshold"]),
+    "--bulk-threshold", 10);
+  var asOfRaw = pickOption(options, ["asOf", "as_of"]);
+  var asOf = null;
+  if (asOfRaw !== undefined && asOfRaw !== null && asOfRaw !== "") {
+    asOf = parseDate(String(asOfRaw));
+    if (asOf === null) {
+      throw new Error("argument --as-of: " + pyRepr(String(asOfRaw)) +
+                      " is not a date (use YYYY-MM-DD)");
+    }
+  }
+  var maxExamples = intOption(
+    pickOption(options, ["maxExamples", "max_examples"]),
+    "--max-examples", 3);
+  var loaded = loadRows(
+    inputText === undefined || inputText === null ? ""
+                                                  : String(inputText));
+  var opts = {
+    verbose: !!options.verbose,
+    max_examples: maxExamples,
+    stale_days: staleDays,
+    new_lead_days: newLeadDays,
+    bulk_threshold: bulkThreshold,
+    as_of: asOf
+  };
+  FIELD_HEADERS.forEach(function (pair) {
+    opts["has_" + pair[0] + "_column"] = pair[0] in loaded.colFor;
+  });
+  var findings = audit(loaded.rows, opts);
+  var summary = summarize(loaded.rows, findings, opts);
+  return { format: format, rows: loaded.rows, findings: findings,
+           summary: summary, opts: opts };
+}
+// window.runTool(inputText, options): inputText is the Salesforce
+// Leads CSV. Options mirror the CLI flags: format ("text", "json"
+// or "csv"), json, verbose, maxExamples, staleDays, newLeadDays,
+// bulkThreshold and asOf. Snake case spellings of the option
+// names are accepted too. check, strict and failOn only set the
+// CLI exit code, and cleanupOut writes a file in the CLI, so
+// none of them change the printed report. Fatal errors return a
+// string starting with "ERROR: ".
+window.runTool = function (inputText, options) {
+  options = options || {};
+  try {
+    var run = buildRun(inputText, options);
+    if (run.format === "json") {
+      return pyJson({
+        tool: "salesforce-lead-doctor", version: VERSION,
+        summary: run.summary,
+        findings: run.findings.map(function (f) {
+          return { severity: f.severity, code: f.code, row: f.row,
+                   lead: f.lead, message: f.message, fix: f.fix };
+        })
+      }, 0) + "\n";
+    }
+    if (run.format === "csv") return renderCsv(run.findings);
+    return renderText(run.summary, run.findings, run.opts);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+// The --cleanup-out file content, for the download button. The CLI
+// never prints this list, so it stays out of the report above.
+window.cleanupCsv = function (inputText, options) {
+  options = options || {};
+  try {
+    var run = buildRun(inputText, options);
+    return renderCleanupCsv(
+      cleanupCandidates(run.rows, run.findings));
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+</script>
+<script>
+var SAMPLE = "Id,FirstName,LastName,Company,Email,Phone,MobilePhone,Status,LeadSource,Rating,Industry,AnnualRevenue,NumberOfEmployees,IsConverted,ConvertedDate,CreatedDate,LastActivityDate,LastModifiedDate,OwnerId,Title,Website,City,State,Country,PostalCode,DoNotCall,HasOptedOutOfEmail,Description\r\n00Q000000000301,Alice,Anderson,Acme Ltd,alice@acme.example.com,+1 415 555 0132,,Closed - Converted,Referral,Hot,Technology,1200000,45,true,2026-11-20,2026-10-05T08:30:00.000+0000,2026-11-19,2026-11-20,005000000000001,Operations Manager,acme.example.com,San Francisco,CA,US,94105,false,false,\r\n00Q000000000302,Bad,Row,Badrow Co,not-an-email,+1 415 555 0133,,Working - Contacted,Paid Search,Warm,Technology,1200000,45,false,,2026-11-02T09:01:00.000+0000,2026-12-01,2026-12-01,005000000000001,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000303,Bob,Brown,Beta Ltd,bob@gmial.com,+1 212 555 0147,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-03T09:02:00.000+0000,2026-12-02,2026-12-02,005000000000001,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000304,Carol,Clark,Gamma Inc,CAROL@gamma.example.com,+1 312 555 0119,,Qualified,Web,Hot,Technology,1200000,45,false,,2026-11-04T09:03:00.000+0000,2026-12-03,2026-12-03,005000000000001,Operations Manager,gamma.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000305,Carol,Clark,Gamma Inc,carol@gamma.example.com,+1 312 555 0120,,Qualified,Web,Hot,Technology,1200000,45,false,,2026-11-05T09:04:00.000+0000,2026-12-03,2026-12-03,005000000000001,Operations Manager,gamma.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000306,Dave,Shop,Delta Co,dave+shop@delta.example.com,+1 646 555 0173,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-06T09:05:00.000+0000,2026-12-04,2026-12-04,005000000000001,Operations Manager,delta.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000307,Dave,Doe,Delta Co,dave@delta.example.com,+1 646 555 0174,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-07T09:06:00.000+0000,2026-12-05,2026-12-05,005000000000001,Operations Manager,delta.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000308,Eve,Evans,Epsilon Pty,eve@epsilon.example.com,+61 2 5550 1234,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-08T09:07:00.000+0000,2026-12-06,2026-12-06,005000000000001,Operations Manager,epsilon.example.com,Sydney,NSW,AU,2000,true,true,\r\n00Q000000000309,Frank,Fox,Zeta LLC,frank@zeta.example.com,+1 917 555 0128,,Working - Contacted,Web,Warm,Technology,1200000,45,true,2026-12-01,2026-10-12T09:08:00.000+0000,2026-11-28,2026-12-01,005000000000001,Operations Manager,zeta.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000310,Grace,Green,,grace@eta.example.com,,,Working - Contacted,,Warm,Technology,1200000,45,false,,2026-11-09T09:09:00.000+0000,2026-12-07,2026-12-07,,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000311,Heidi,Hill,Theta GmbH,heidi@theta.example.com,+49 30 5550 1234,,New,Web,Hot,Technology,1200000,45,false,,2026-10-01T09:10:00.000+0000,,2026-10-01,005000000000001,Operations Manager,theta.example.com,Berlin,,DE,10115,false,false,\r\n00Q000000000312,Ivan,Ivanov,Iota LLC,ivan@iota.example.com,+1 202 555 0155,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-05-01T09:11:00.000+0000,2026-08-01,2026-08-01,005000000000001,Operations Manager,iota.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000313,,Partner,Partner Co,info@partner.example.com,+1 202 555 0156,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-10T09:12:00.000+0000,2026-12-08,2026-12-08,005000000000001,Operations Manager,partner.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000314,Judy,Jones,Judy Co,judy@mailinator.com,+1 202 555 0157,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-11T09:13:00.000+0000,2026-12-09,2026-12-09,005000000000001,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000315,Karl,King,Kappa Inc,karl@kappa.example.com,+1 202 555 0158,,Closed - Converted,Web,Hot,Technology,1200000,45,false,,2026-10-15T09:14:00.000+0000,2026-11-15,2026-11-16,005000000000001,Operations Manager,kappa.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000316,Leo,Lane,Lambda Ltd,leo@lambda.example.com,+1 202 555 0159,,Closed - Not Converted,Web,Cold,Technology,1200000,45,false,2026-11-25,2026-10-20T09:15:00.000+0000,2026-11-20,2026-11-25,005000000000001,Operations Manager,lambda.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000317,Mia,Moore,Mu Ltd,mia@gmail.com,+44 20 7946 0958,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-12T09:16:00.000+0000,2026-12-10,2026-12-10,005000000000001,Operations Manager,,London,,GB,SW1A 1AA,false,false,\r\n00Q000000000318,Noah,Nash,Nu Co,noah@nu.example.com,123,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-13T09:17:00.000+0000,2026-12-11,2026-12-11,005000000000001,Operations Manager,nu.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000319,Olga,Olsen,Omicron Oy,,+1 202 555 0160,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-14T09:18:00.000+0000,2026-12-12,2026-12-12,005000000000001,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000320,Peter,Park,Acme Ltd,peter@acme.example.com,+1 (415) 555-0132,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-15T09:19:00.000+0000,2026-12-13,2026-12-13,005000000000001,Operations Manager,other.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000321,Test,Test,Unknown,test@rho.example.com,+1 202 555 0161,,New,Web,Warm,Technology,1200000,45,false,,2026-12-14T09:20:00.000+0000,,2026-12-14,005000000000001,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000322,Sara,Stone,Sigma Inc,sara@sigma.example.com,+1 202 555 0162,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,not-a-date,2026-12-15,2026-12-15,005000000000001,Operations Manager,sigma.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000323,Tom,Taylor,Tau Ltd,tom@tau.example.com,+1 202 555 0163,,Partner,Web,Blazing,Technology,1200000,45,false,,2026-11-16T09:21:00.000+0000,2026-12-16,2026-12-16,005000000000001,Operations Manager,tau.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000324,Uma,Underwood,Upsilon Co,uma@upsilon.example.com,+1 202 555 0164,,Unqualified,Web,Hot,Technology,1200000,45,false,,2026-11-17T09:22:00.000+0000,2026-12-10,2026-12-10,005000000000001,Operations Manager,upsilon.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000325,Victor,Vance,Victor Co,,,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-18T09:23:00.000+0000,2026-12-11,2026-12-11,005000000000001,Operations Manager,,Austin,TX,US,78701,false,false,\r\n00Q000000000326,Wendy,Ward,Ward Co,wendy@ward.example.com,+1 202 555 0165,,Closed - Converted,Web,Hot,Technology,1200000,45,true,2026-10-01,2026-11-01T09:24:00.000+0000,,2026-11-02,005000000000001,Operations Manager,ward.example.com,Austin,TX,US,78701,false,false,\r\n00Q000000000327,Xavier,Xu,Xu Co,xavier@xu.example.com,+1 202 555 0166,,Working - Contacted,Web,Warm,Technology,1200000,45,false,,2026-11-19T09:25:00.000+0000,2026-12-14,2026-12-14,005000000000001,Operations Manager,not a url,Austin,TX,US,78701,false,false,\r\nXYZ123,Yolanda,Young,Young Co,yolanda@young.example.com,+1 202 555 0167,,Working - Contacted,Web,Warm,Technology,-5000,many,false,,2026-11-20T09:26:00.000+0000,2026-12-17,2026-12-17,005000000000001,Operations Manager,young.example.com,Austin,TX,US,1234,false,false,\r\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var staleDaysEl = document.getElementById("opt-stale-days");
+var newLeadDaysEl = document.getElementById("opt-new-lead-days");
+var bulkThresholdEl = document.getElementById("opt-bulk-threshold");
+var asOfEl = document.getElementById("opt-as-of");
+var maxEl = document.getElementById("opt-max");
+var verboseEl = document.getElementById("opt-verbose");
+var lastReport = "";
+document.getElementById("file").addEventListener("change", function (ev) {
+  var f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  var reader = new FileReader();
+  reader.onload = function () {
+    inputEl.value = String(reader.result || "");
+  };
+  reader.readAsText(f);
+});
+function currentOptions() {
+  return {
+    format: formatEl.value,
+    staleDays: staleDaysEl.value,
+    newLeadDays: newLeadDaysEl.value,
+    bulkThreshold: bulkThresholdEl.value,
+    asOf: asOfEl.value === "" ? undefined : asOfEl.value,
+    maxExamples: maxEl.value,
+    verbose: verboseEl.checked
+  };
+}
+function runNow() {
+  try {
+    lastReport = window.runTool(inputEl.value, currentOptions());
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  formatEl.value = "text";
+  staleDaysEl.value = "90";
+  newLeadDaysEl.value = "7";
+  bulkThresholdEl.value = "10";
+  asOfEl.value = "";
+  maxEl.value = "3";
+  verboseEl.checked = false;
+}
+function downloadText(text, name) {
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  downloadText(text, formatEl.value === "json"
+    ? "salesforce-lead-report.json"
+    : (formatEl.value === "csv" ? "salesforce-lead-report.csv"
+                                : "salesforce-lead-report.txt"));
+});
+document.getElementById("download-cleanup")
+  .addEventListener("click", function () {
+    var text = window.cleanupCsv(inputEl.value, currentOptions());
+    if (text.indexOf("ERROR: ") === 0) {
+      lastReport = text;
+      outEl.textContent = text;
+      return;
+    }
+    downloadText(text, "salesforce-cleanup-candidates.csv");
+  });
+loadSample();
+runNow();
+</script>
+</body>
+</html>

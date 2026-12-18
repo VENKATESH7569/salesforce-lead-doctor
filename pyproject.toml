@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "salesforce-lead-doctor"
+version = "1.0.0"
+description = "Offline auditor for a Salesforce Leads CSV export: invalid and mistyped addresses, duplicates by email and phone, missing last name, company, owner, email and phone, converted leads in open statuses, opted-out and do-not-call leads in a working export, never-contacted New leads, stale open leads, role, disposable and free-mail addresses"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+salesforce-lead-doctor = "salesforce_lead_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["salesforce_lead_doctor"]
