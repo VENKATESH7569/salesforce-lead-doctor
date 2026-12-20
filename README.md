@@ -98,6 +98,7 @@ python3 salesforce_lead_doctor.py export.csv --json
 | `--fail-on error\|warning\|never` | `error` | Fail level; `--strict` and `--check` override it |
 | `--stale-days DAYS` | `90` | Days with no activity before an open lead is stale; exactly this many counts |
 | `--new-lead-days DAYS` | `7` | Days a New lead can sit with no activity before it counts as never contacted; exactly this many counts |
+| `--domain-mismatch` | off | Flag an open lead whose work email differs from its company's most common domain when at least three leads use that domain |
 | `--bulk-threshold N` | `10` | Leads created in the same minute needed to flag a bulk import smell, when they are also at least 20 percent of the export |
 | `--as-of YYYY-MM-DD` | newest date in file | Judge staleness as of this date |
 | `--cleanup-out FILE` | none | Write cleanup candidates (email, lead, row, reasons) to this CSV; nothing is sent anywhere and converted leads are never included. `--suppress-out` is accepted as an alias |
@@ -298,6 +299,10 @@ Warnings:
   account matching. The summary also prints the free-mail
   share of the export, the number that tells a B2B team
   whether the list is really B2B.
+* `company_email_domain_mismatch`: opt-in warning for an open,
+  unconverted lead outside its company's dominant email domain. The tool
+  needs at least three records on that domain and skips ties, free mail,
+  known typo domains, and disposable domains. It uses only the local export.
 * `invalid_website`, `website_email_mismatch`: a Website
   value with no plausible domain, or an email domain that
   matches neither the website domain nor a subdomain of

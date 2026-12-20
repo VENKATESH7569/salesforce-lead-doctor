@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Add optional company email-domain checks to the offline audit.
+
 ## 1.0.0 - 2026-12-18
 
 Initial release.

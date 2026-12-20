@@ -539,6 +539,28 @@ CLEANUP_CODES = {
 }
 
 
+def _company_domains(rows):
+    """Find the single most common valid work domain for each company."""
+    counts = defaultdict(Counter)
+    for row in rows:
+        company = normalize_value(row.get("company"))
+        email = (row.get("email") or "").strip()
+        _, domain = split_email(email)
+        if (company and email and not email_problem(email)
+                and domain not in FREE_MAIL_DOMAINS
+                and domain not in DISPOSABLE_DOMAINS
+                and domain not in DOMAIN_TYPOS):
+            counts[company][domain] += 1
+
+    dominant = {}
+    for company, domains in counts.items():
+        top = domains.most_common(2)
+        domain, count = top[0]
+        if count >= 3 and (len(top) == 1 or count > top[1][1]):
+            dominant[company] = domain
+    return dominant
+
+
 def audit(rows, opts=None):
     """rows: list of dicts keyed by canonical field, with _row.
 
@@ -559,6 +581,7 @@ def audit(rows, opts=None):
 
     as_of, _source = prepare(rows, opts)
     has_activity_col = opts["has_last_activity_column"]
+    company_domains = _company_domains(rows) if opts.get("domain_mismatch") else {}
 
     seen_exact = {}
     seen_plus = {}
@@ -725,6 +748,15 @@ def audit(rows, opts=None):
                     "A gmail.com style address on a company "
                     "lead breaks domain-based account "
                     "matching. Ask for the work address.")
+
+        expected_domain = company_domains.get(normalize_value(company))
+        if (expected_domain and is_open and not converted and email and not problem
+                and domain not in FREE_MAIL_DOMAINS and domain not in DISPOSABLE_DOMAINS
+                and domain not in DOMAIN_TYPOS and domain != expected_domain):
+            add("warning", "company_email_domain_mismatch", row, label,
+                "Email domain %s differs from the most common domain %s for %r"
+                % (domain, expected_domain, company),
+                "Check the company association using the source records.")
 
         # Duplicates: exact email, plus tag, phone, name and
         # company. Exact is an error, the rest are warnings
@@ -1552,6 +1584,8 @@ def build_parser():
                    help="show every finding, not just examples")
     p.add_argument("--max-examples", type=int, default=3)
     p.add_argument("--out", help="write the report to this file")
+    p.add_argument("--domain-mismatch", action="store_true",
+                   help="flag unusual work domains for open company leads")
     p.add_argument("--version", action="version",
                    version="salesforce-lead-doctor " + VERSION)
     return p
@@ -1573,6 +1607,7 @@ def main(argv=None):
         "stale_days": args.stale_days,
         "new_lead_days": args.new_lead_days,
         "bulk_threshold": args.bulk_threshold,
+        "domain_mismatch": args.domain_mismatch,
         "as_of": args.as_of,
     }
     for field in FIELD_HEADERS:
